@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon.svg">
+<title>ねこあそび</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; background: linear-gradient(180deg, #0a1a2a 0%, #000 100%); }
+  #menu {
+    position: fixed; top: env(safe-area-inset-top, 0); left: 0; right: 0;
+    display: flex; justify-content: center; gap: 8px; padding: 12px 8px;
+    z-index: 10; pointer-events: none;
+    opacity: 1; transition: opacity 0.5s;
+  }
+  #menu.hidden { opacity: 0; pointer-events: none; }
+  #menu.hidden .btn { pointer-events: none; }
+  #unlock {
+    position: fixed; top: 0; left: 0; width: 60px; height: 60px;
+    z-index: 20; opacity: 0;
+    pointer-events: none;
+  }
+  #unlock.active { pointer-events: auto; }
+  #fs {
+    position: fixed; top: env(safe-area-inset-top, 12px); right: 12px;
+    background: rgba(255,255,255,0.12); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.18); color: #fff;
+    width: 40px; height: 40px; border-radius: 50%; font-size: 16px;
+    z-index: 11; transition: opacity 0.5s;
+  }
+  #fs.hidden { opacity: 0; pointer-events: none; }
+  .btn {
+    pointer-events: auto;
+    background: rgba(255,255,255,0.12);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #fff; font-size: 22px;
+    width: 52px; height: 52px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    transition: transform 0.1s, background 0.2s;
+  }
+  .btn:active { transform: scale(0.92); }
+  .btn.active { background: rgba(255,200,80,0.35); border-color: rgba(255,200,80,0.6); }
+  #score {
+    position: fixed; bottom: env(safe-area-inset-bottom, 12px); left: 0; right: 0;
+    text-align: center; color: rgba(255,255,255,0.6); font-size: 14px;
+    padding: 12px; pointer-events: none; z-index: 5;
+  }
+  #score b { color: #fff; font-size: 18px; }
+  #hint {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    color: rgba(255,255,255,0.5); font-size: 16px; text-align: center;
+    pointer-events: none; z-index: 4;
+    animation: fade 3s forwards;
+  }
+  @keyframes fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+  #start {
+    position: fixed; inset: 0; background: #000; z-index: 100;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: #fff; gap: 24px;
+  }
+  #start.gone { display: none; }
+  #start h1 { font-size: 28px; }
+  #start button {
+    background: #ff8800; color: #fff; border: none;
+    padding: 20px 40px; border-radius: 16px; font-size: 20px;
+    font-weight: bold;
+  }
+  #start small { color: rgba(255,255,255,0.6); font-size: 13px; text-align: center; line-height: 1.6; padding: 0 24px; }
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>🐱 ねこあそび</h1>
+  <button id="startBtn">タップしてはじめる</button>
+  <small>⚠️ 音を出すには iPhone の<br>サイレントスイッチをOFF・音量UPしてください</small>
+</div>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="menu">
+    <button class="btn active" data-mode="mouse" aria-label="ねずみ">🐭</button>
+    <button class="btn" data-mode="bug" aria-label="むし">🐛</button>
+    <button class="btn" data-mode="fish" aria-label="さかな">🐟</button>
+    <button class="btn" data-mode="laser" aria-label="レーザー">🔴</button>
+    <button class="btn" data-mode="bird" aria-label="とり">🐦</button>
+    <button class="btn" data-mode="string" aria-label="ひも">〰️</button>
+    <button class="btn" data-mode="mole" aria-label="モグラ">🕳️</button>
+  </div>
+  <button id="fs" aria-label="全画面">⛶</button>
+  <div id="unlock"></div>
+  <div id="hint">ねこちゃんに見せてね<br>タップでつかまえる<br><small style="opacity:0.7">左上を2本指で長押し→メニュー再表示</small></div>
+  <div id="score">きょうのスコア <b id="sc">0</b></div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const scEl = document.getElementById('sc');
+  let W = 0, H = 0, DPR = window.devicePixelRatio || 1;
+  let mode = 'mouse';
+  let score = 0;
+  let critters = [];
+  let particles = [];
+  let lastT = 0;
+
+  // 画面リサイズ
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cv.width = W * DPR;
+    cv.height = H * DPR;
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  resize();
+  window.addEventListener('resize', () => {
+    resize();
+    // モグラモードは画面サイズに応じて穴を再配置
+    if (mode === 'mole') setupMoleHoles();
+  });
+  window.addEventListener('orientationchange', () => {
+    setTimeout(() => {
+      resize();
+      if (mode === 'mole') setupMoleHoles();
+    }, 200);
+  });
+
+  // ============ Audio (WebAudio) ============
+  let audioCtx = null;
+  let audioUnlocked = false;
+  function ensureAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    // iOS unlock: 無音バッファを1回再生
+    if (!audioUnlocked) {
+      const buf = audioCtx.createBuffer(1, 1, 22050);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      src.start(0);
+      audioUnlocked = true;
+    }
+    return audioCtx;
+  }
+  // ねずみの「キュッ」
+  function squeak() {
+    const ac = ensureAudio();
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(2200, ac.currentTime);
+    o.frequency.exponentialRampToValueAtTime(900, ac.currentTime + 0.14);
+    g.gain.setValueAtTime(0.4, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.18);
+    o.connect(g).connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + 0.19);
+  }
+  // 鳥のさえずり（ピヨピヨ）
+  function chirp() {
+    const ac = ensureAudio();
+    const t0 = ac.currentTime;
+    // 2連ピヨピヨ
+    for (let i = 0; i < 2; i++) {
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.type = 'sine';
+      const start = t0 + i * 0.18;
+      o.frequency.setValueAtTime(1800, start);
+      o.frequency.exponentialRampToValueAtTime(3200, start + 0.08);
+      o.frequency.exponentialRampToValueAtTime(2200, start + 0.15);
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(0.4, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+      o.connect(g).connect(ac.destination);
+      o.start(start); o.stop(start + 0.17);
+    }
+  }
+  // 虫の音（紙袋カサカサ）
+  function buzz() {
+    const ac = ensureAudio();
+    const dur = 0.12 + Math.random() * 0.15;
+    const bufSize = Math.floor(ac.sampleRate * dur);
+    const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    // ザラついたノイズ + ランダムなパルス（紙のこすれ感）
+    for (let i = 0; i < bufSize; i++) {
+      const env = Math.pow(1 - i / bufSize, 0.7);
+      let s = (Math.random() * 2 - 1) * env;
+      // 不規則なパチパチを混ぜる
+      if (Math.random() < 0.02) s *= 3;
+      data[i] = s;
+    }
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    // ハイパスフィルタで紙っぽい高域に
+    const hp = ac.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2000;
+    // バンドパスで「カサカサ」の質感
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 4500;
+    bp.Q.value = 0.7;
+    const g = ac.createGain();
+    g.gain.value = 0.4;
+    src.connect(hp).connect(bp).connect(g).connect(ac.destination);
+    src.start();
+  }
+  // 魚のシュッ音（短い水しぶき）
+  function swish() {
+    const ac = ensureAudio();
+    const dur = 0.18;
+    const bufSize = Math.floor(ac.sampleRate * dur);
+    const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      const env = Math.pow(1 - i / bufSize, 1.5);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 3500;
+    bp.Q.value = 1.5;
+    const g = ac.createGain();
+    g.gain.value = 0.35;
+    src.connect(bp).connect(g).connect(ac.destination);
+    src.start();
+  }
+
+  // 水音
+  function splash() {
+    const ac = ensureAudio();
+    const bufSize = ac.sampleRate * 0.3;
+    const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+    const src = ac.createBufferSource();
+    const f = ac.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 1500;
+    const g = ac.createGain();
+    g.gain.value = 0.5;
+    src.buffer = buf;
+    src.connect(f).connect(g).connect(ac.destination);
+    src.start();
+  }
+  // 捕獲音
+  function catchSound() {
+    const ac = ensureAudio();
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(600, ac.currentTime);
+    o.frequency.exponentialRampToValueAtTime(1600, ac.currentTime + 0.1);
+    g.gain.setValueAtTime(0.5, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.18);
+    o.connect(g).connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + 0.19);
+  }
+
+  // ============ Critter (動く対象) ============
+  function spawnCritter() {
+    const m = mode;
+    const c = {
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: 0, vy: 0,
+      targetX: Math.random() * W,
+      targetY: Math.random() * H,
+      size: 0,
+      mode: m,
+      changeTimer: 0,
+      alive: true,
+      trail: [], // ひも用の軌跡
+    };
+    if (m === 'mouse') {
+      c.size = 52;
+      c.y = Math.random() * H;
+      c.facingX = 1; // 必ず初期化
+    } else if (m === 'bug') {
+      c.size = 36;
+      // 画面の端から開始
+      const side = Math.floor(Math.random() * 4);
+      if (side === 0) { c.x = 30; c.y = Math.random() * H; }
+      else if (side === 1) { c.x = W - 30; c.y = Math.random() * H; }
+      else if (side === 2) { c.x = Math.random() * W; c.y = 30; }
+      else { c.x = Math.random() * W; c.y = H - 30; }
+    } else if (m === 'fish') {
+      c.size = 56;
+      // ピンボール用の初速ベクトル
+      const ang = Math.random() * Math.PI * 2;
+      c.vx = Math.cos(ang) * 180;
+      c.vy = Math.sin(ang) * 180;
+    } else if (m === 'laser') {
+      c.size = 22;
+    } else if (m === 'bird') {
+      c.size = 48;
+      c.y = Math.random() * (H * 0.6);
+    } else if (m === 'string') {
+      c.size = 14;
+      // 蛇用：頭の進行方向・うねうね位相
+      c.angle = Math.random() * Math.PI * 2;
+      c.snakePhase = 0;
+      c.turnRate = 0; // 旋回速度（ふらふら用）
+      c.turnChangeAt = 0;
+    }
+    return c;
+  }
+
+  function resetCritters() {
+    critters = [];
+    if (mode === 'mole') {
+      setupMoleHoles();
+      return;
+    }
+    // 全モード1匹（猫は一点集中の方が反応しやすい）
+    critters.push(spawnCritter());
+  }
+
+  // ============ モグラ叩き ============
+  let holes = [];
+  function setupMoleHoles() {
+    holes = [];
+    // 画面のアスペクト比に応じて列・行を切り替え（合計12個前後）
+    const landscape = W > H;
+    const cols = landscape ? 4 : 3;
+    const rows = landscape ? 3 : 4;
+    const padX = W * 0.1;
+    const padY = H * 0.15;
+    const cellW = (W - padX * 2) / (cols - 1);
+    const cellH = (H - padY * 2) / (rows - 1);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        holes.push({
+          x: padX + c * cellW,
+          y: padY + r * cellH,
+          state: 'empty',
+          progress: 0,
+          waitLeft: 2.0 + Math.random() * 5.0, // 初期は長めに待つ
+          critter: null,
+        });
+      }
+    }
+  }
+  function pickMoleType() {
+    return 'mouse';
+  }
+  function updateMoles(dt) {
+    // 同時に出現できる数を制限（最大1匹）
+    const activeCount = holes.filter(h => h.state !== 'empty').length;
+    for (const h of holes) {
+      h.waitLeft -= dt;
+      if (h.state === 'empty' && h.waitLeft <= 0) {
+        if (activeCount >= 1) {
+          h.waitLeft = 0.5 + Math.random() * 1.5; // 後で再試行
+          continue;
+        }
+        h.state = 'rising';
+        h.progress = 0;
+        h.critter = pickMoleType();
+        squeak();
+      } else if (h.state === 'rising') {
+        h.progress += dt * 4;
+        if (h.progress >= 1) { h.progress = 1; h.state = 'up'; h.waitLeft = 2.0 + Math.random() * 2.5; }
+      } else if (h.state === 'up' && h.waitLeft <= 0) {
+        h.state = 'hiding';
+        h.progress = 1;
+      } else if (h.state === 'hiding') {
+        h.progress -= dt * 4;
+        if (h.progress <= 0) {
+          h.progress = 0; h.state = 'empty';
+          h.waitLeft = 3.0 + Math.random() * 5.0; // 次の出現まで長め
+          h.critter = null;
+        }
+      }
+    }
+  }
+  function drawMoles() {
+    for (const h of holes) {
+      // 穴（黒い楕円）
+      ctx.fillStyle = '#1a0f08';
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y + 8, 42, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // 穴の縁
+      ctx.strokeStyle = '#5a3a1a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y + 8, 42, 14, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // モグラ（critter）が出ている時だけ描画
+      if (h.critter && h.progress > 0) {
+        ctx.save();
+        // 穴の中に半分隠れて見せるためクリップ
+        ctx.beginPath();
+        ctx.rect(h.x - 50, h.y - 60, 100, 60 + h.progress * 10);
+        ctx.clip();
+        ctx.translate(h.x, h.y - h.progress * 35);
+        const fakeC = { mode: h.critter, size: h.critter === 'bird' ? 48 : 52, vx: 1, vy: 0, facingX: 1, tailWag: 0, x: 0, y: 0 };
+        // 一時的に c.x/c.y=0 として描画ヘルパーを使う
+        // drawCritterは絶対座標なので、ここは個別描画
+        const s = fakeC.size / 2;
+        if (h.critter === 'mouse') {
+          ctx.fillStyle = '#d0d0d0';
+          ctx.beginPath(); ctx.ellipse(0, 0, s * 1.1, s * 0.75, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(s * 0.85, s * 0.05, s * 0.55, s * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffb0b0';
+          ctx.beginPath(); ctx.arc(s * 0.55, -s * 0.4, s * 0.3, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(s * 1.05, -s * 0.35, s * 0.28, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#000';
+          ctx.beginPath(); ctx.arc(s * 1.0, 0, s * 0.1, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ff6688';
+          ctx.beginPath(); ctx.arc(s * 1.35, s * 0.15, s * 0.08, 0, Math.PI * 2); ctx.fill();
+          // ヘルメット
+          ctx.fillStyle = '#e6a500';
+          ctx.beginPath(); ctx.ellipse(s * 0.95, -s * 0.55, s * 0.85, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffd700';
+          ctx.beginPath(); ctx.arc(s * 0.85, -s * 0.6, s * 0.55, Math.PI, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.35)';
+          ctx.beginPath(); ctx.ellipse(s * 0.7, -s * 0.85, s * 0.18, s * 0.08, -0.3, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#c89000';
+          ctx.lineWidth = s * 0.05;
+          ctx.beginPath(); ctx.moveTo(s * 0.85, -s * 0.6); ctx.lineTo(s * 0.85, -s * 1.13); ctx.stroke();
+        } else if (h.critter === 'bird') {
+          ctx.fillStyle = '#ffdd33';
+          ctx.beginPath(); ctx.ellipse(0, 0, s * 0.9, s, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ff6600';
+          ctx.beginPath();
+          ctx.moveTo(0, -s); ctx.lineTo(-s * 0.2, -s * 1.3); ctx.lineTo(s * 0.2, -s * 1.3); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#000';
+          ctx.beginPath(); ctx.arc(-s * 0.25, -s * 0.5, s * 0.1, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(s * 0.25, -s * 0.5, s * 0.1, 0, Math.PI * 2); ctx.fill();
+        } else if (h.critter === 'bug') {
+          ctx.fillStyle = '#2a2a1a';
+          ctx.beginPath(); ctx.ellipse(0, 0, s * 0.7, s, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffcc00';
+          ctx.fillRect(-s * 0.6, -s * 0.2, s * 1.2, s * 0.15);
+        }
+        ctx.restore();
+      }
+    }
+  }
+  function tapMole(x, y) {
+    for (const h of holes) {
+      if (h.critter && h.state === 'up') {
+        const d = Math.hypot(h.x - x, h.y - y);
+        if (d < 40) {
+          // 捕獲
+          score++;
+          scEl.textContent = score;
+          catchSound();
+          if (h.critter === 'mouse') squeak();
+          else if (h.critter === 'bird') chirp();
+          spawnParticles(h.x, h.y, 'rgba(255,200,150,ALPHA)');
+          h.state = 'hiding';
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // ============ Update ============
+  function updateCritter(c, dt) {
+    c.changeTimer -= dt;
+    if (c.changeTimer <= 0) {
+      if (c.mode === 'mouse') {
+        // 移動→静止→移動 を交互に
+        if (c.idle) {
+          c.idle = false;
+          c.targetX = Math.random() * W;
+          c.targetY = Math.random() * H;
+          c.changeTimer = 0.8 + Math.random() * 1.2;
+          if (Math.random() < 0.4) squeak();
+        } else {
+          c.idle = true;
+          c.idleAnchorX = c.x;
+          c.idleAnchorY = c.y;
+          c.idlePhase = 0;
+          c.targetX = c.x; c.targetY = c.y;
+          // 1.1倍に延長
+          c.changeTimer = (0.5 + Math.random() * 1.0) * 1.1;
+          if (Math.random() < 0.7) squeak();
+        }
+      } else if (c.mode === 'bug') {
+        // 一定確率で「隠れる」（画面外に消える）
+        if (!c.hidden && !c.idle && Math.random() < 0.2) {
+          c.hidden = true;
+          c.changeTimer = 1.5 + Math.random() * 2.5; // 1.5〜4秒隠れる
+          return;
+        }
+        // 隠れ終わったら別の端から再登場
+        if (c.hidden) {
+          c.hidden = false;
+          const side = Math.floor(Math.random() * 4);
+          if (side === 0) { c.x = 30; c.y = Math.random() * H; }
+          else if (side === 1) { c.x = W - 30; c.y = Math.random() * H; }
+          else if (side === 2) { c.x = Math.random() * W; c.y = 30; }
+          else { c.x = Math.random() * W; c.y = H - 30; }
+          c.changeTimer = 0.1;
+          if (Math.random() < 0.8) buzz();
+          return;
+        }
+        // 一定確率で「フリーズ」（じっと止まる）
+        if (!c.idle && Math.random() < 0.3) {
+          c.idle = true;
+          c.idleAnchorX = c.x;
+          c.idleAnchorY = c.y;
+          c.targetX = c.x; c.targetY = c.y;
+          c.changeTimer = 0.8 + Math.random() * 1.5; // 0.8〜2.3秒静止
+          return;
+        }
+        c.idle = false;
+        // 画面端（縁）を時計回り/反時計回りに移動
+        const margin = 30;
+        // 現在位置がどの辺に近いか
+        const distTop = c.y;
+        const distBottom = H - c.y;
+        const distLeft = c.x;
+        const distRight = W - c.x;
+        const minDist = Math.min(distTop, distBottom, distLeft, distRight);
+        // 端から離れていれば一番近い端へ
+        if (minDist > 80) {
+          if (minDist === distTop) { c.targetX = c.x; c.targetY = margin; }
+          else if (minDist === distBottom) { c.targetX = c.x; c.targetY = H - margin; }
+          else if (minDist === distLeft) { c.targetX = margin; c.targetY = c.y; }
+          else { c.targetX = W - margin; c.targetY = c.y; }
+        } else {
+          // 端沿いに次の角方向へジグザグ
+          const corners = [
+            {x: margin, y: margin},
+            {x: W - margin, y: margin},
+            {x: W - margin, y: H - margin},
+            {x: margin, y: H - margin},
+          ];
+          // 一番近い角を見つける
+          let nearestIdx = 0, nearestDist = Infinity;
+          corners.forEach((cor, i) => {
+            const d = Math.hypot(cor.x - c.x, cor.y - c.y);
+            if (d < nearestDist) { nearestDist = d; nearestIdx = i; }
+          });
+          // 着いたら次の角へ、まだなら今の角へ
+          const next = nearestDist < 50 ? corners[(nearestIdx + 1) % 4] : corners[nearestIdx];
+          // 少しランダムにブレさせる
+          c.targetX = next.x + (Math.random() - 0.5) * 40;
+          c.targetY = next.y + (Math.random() - 0.5) * 40;
+        }
+        c.changeTimer = 0.08 + Math.random() * 0.18;
+        if (Math.random() < 0.5) buzz();
+      } else if (c.mode === 'fish') {
+        c.targetX = Math.random() * W;
+        c.targetY = Math.random() * H;
+        c.changeTimer = 1.5 + Math.random() * 1.5;
+      } else if (c.mode === 'laser') {
+        c.targetX = Math.random() * W;
+        c.targetY = Math.random() * H;
+        c.changeTimer = 0.4 + Math.random() * 0.8;
+      } else if (c.mode === 'bird') {
+        c.targetX = Math.random() * W;
+        c.targetY = Math.random() * (H * 0.6);
+        c.changeTimer = 0.8 + Math.random() * 1.2;
+        if (Math.random() < 0.7) chirp();
+      } else if (c.mode === 'string') {
+        c.targetX = Math.random() * W;
+        c.targetY = Math.random() * H;
+        c.changeTimer = 0.6 + Math.random() * 1.0;
+      }
+    }
+    // ねずみが静止中：位置は固定、しっぽだけフリフリ
+    if (c.mode === 'mouse' && c.idle) {
+      c.idlePhase = (c.idlePhase || 0) + dt * 6;
+      c.x = c.idleAnchorX;
+      c.y = c.idleAnchorY;
+      // vx, vyは触らない（facingX保持のため）
+      // しっぽの角度（描画側で使う）— ゆったり
+      c.tailWag = Math.sin(c.idlePhase) * 0.7;
+      return;
+    }
+    // 移動中は向きを記憶（ねずみ・魚）
+    if ((c.mode === 'mouse' || c.mode === 'fish') && Math.abs(c.vx) > 1) {
+      c.facingX = c.vx > 0 ? 1 : -1;
+    }
+    c.tailWag = 0;
+
+    // ひも（蛇）：頭が進み、軌跡をうねうね描く
+    if (c.mode === 'string') {
+      c.snakePhase = (c.snakePhase || 0) + dt * 8;
+      // 停止状態タイマー
+      c.pauseLeft = (c.pauseLeft || 0) - dt;
+      if (c.pauseLeft <= 0 && !c.paused && Math.random() < 0.015) {
+        c.paused = true;
+        c.pauseLeft = 1.0 + Math.random() * 2.0;
+      } else if (c.paused && c.pauseLeft <= 0) {
+        c.paused = false;
+      }
+      if (c.paused) {
+        // 止まっているがちょっとだけうねる（呼吸感）
+        c.vx = 0; c.vy = 0;
+        return;
+      }
+      const speed = 260;
+      // 旋回方向を時々変える（ふらふら）
+      c.turnChangeAt -= dt;
+      if (c.turnChangeAt <= 0) {
+        c.turnRate = (Math.random() - 0.5) * 2.2;
+        c.turnChangeAt = 0.5 + Math.random() * 1.2;
+      }
+      c.angle += c.turnRate * dt;
+      const wiggle = Math.sin(c.snakePhase) * 1.5;
+      const moveAngle = c.angle + wiggle * 0.3;
+      c.vx = Math.cos(moveAngle) * speed;
+      c.vy = Math.sin(moveAngle) * speed;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      if (c.x < 30) { c.x = 30; c.angle = Math.PI - c.angle; }
+      if (c.x > W - 30) { c.x = W - 30; c.angle = Math.PI - c.angle; }
+      if (c.y < 30) { c.y = 30; c.angle = -c.angle; }
+      if (c.y > H - 30) { c.y = H - 30; c.angle = -c.angle; }
+      // 軌跡を保存（蛇の体）—1.2倍の長さ（40→48）
+      c.trail.push({ x: c.x, y: c.y });
+      if (c.trail.length > 48) c.trail.shift();
+      return;
+    }
+
+    // 魚はピンボール（壁で反射）
+    if (c.mode === 'fish') {
+      const speed = 220;
+      const vlen = Math.hypot(c.vx, c.vy) || 1;
+      c.vx = (c.vx / vlen) * speed;
+      c.vy = (c.vy / vlen) * speed;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      let bounced = false;
+      if (c.x < 30) { c.x = 30; c.vx = Math.abs(c.vx); bounced = true; }
+      if (c.x > W - 30) { c.x = W - 30; c.vx = -Math.abs(c.vx); bounced = true; }
+      if (c.y < 30) { c.y = 30; c.vy = Math.abs(c.vy); bounced = true; }
+      if (c.y > H - 30) { c.y = H - 30; c.vy = -Math.abs(c.vy); bounced = true; }
+      if (Math.abs(c.vx) > 1) c.facingX = c.vx > 0 ? 1 : -1;
+      // 壁で反射した時に、たまにシュッ音
+      if (bounced && Math.random() < 0.1) swish();
+      return;
+    }
+    // 虫が静止中はピクリとも動かない（よりリアル）
+    if (c.mode === 'bug' && c.idle) {
+      c.x = c.idleAnchorX;
+      c.y = c.idleAnchorY;
+      c.vx = 0; c.vy = 0;
+      return;
+    }
+    const dx = c.targetX - c.x;
+    const dy = c.targetY - c.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    let speed = 200;
+    if (c.mode === 'mouse') speed = 480 + Math.random() * 120;
+    else if (c.mode === 'bug') speed = 520 + Math.random() * 150;
+    else if (c.mode === 'fish') speed = 120;
+    else if (c.mode === 'laser') speed = 500;
+    else if (c.mode === 'bird') speed = 260;
+    else if (c.mode === 'string') speed = 350;
+    c.vx = (dx / dist) * speed;
+    c.vy = (dy / dist) * speed;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+    c.x = Math.max(10, Math.min(W - 10, c.x));
+    c.y = Math.max(10, Math.min(H - 10, c.y));
+  }
+
+  // ============ Render ============
+  function drawCritter(c) {
+    if (c.mode === 'laser') {
+      // 赤い光点 + ハロー
+      const grad = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, 40);
+      grad.addColorStop(0, 'rgba(255,60,60,0.9)');
+      grad.addColorStop(0.3, 'rgba(255,40,40,0.5)');
+      grad.addColorStop(1, 'rgba(255,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 40, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (c.mode === 'string') {
+      // 蛇：緑のリアル系
+      if (c.trail.length > 1) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // 1パス目：濃い緑のベース（暗いアウトライン）
+        for (let i = 1; i < c.trail.length; i++) {
+          const t = i / c.trail.length;
+          ctx.strokeStyle = `hsl(110, 60%, ${15 + t * 5}%)`;
+          ctx.lineWidth = 5 + t * 11;
+          ctx.beginPath();
+          ctx.moveTo(c.trail[i - 1].x, c.trail[i - 1].y);
+          ctx.lineTo(c.trail[i].x, c.trail[i].y);
+          ctx.stroke();
+        }
+        // 2パス目：明るい緑のメイン
+        for (let i = 1; i < c.trail.length; i++) {
+          const t = i / c.trail.length;
+          ctx.strokeStyle = `hsl(${100 + t * 15}, 55%, ${30 + t * 12}%)`;
+          ctx.lineWidth = 3 + t * 9;
+          ctx.beginPath();
+          ctx.moveTo(c.trail[i - 1].x, c.trail[i - 1].y);
+          ctx.lineTo(c.trail[i].x, c.trail[i].y);
+          ctx.stroke();
+        }
+        // 3パス目：背中のハイライト（細い線）
+        for (let i = 1; i < c.trail.length; i++) {
+          const t = i / c.trail.length;
+          // 鱗パターン：3セグメントごとに明暗
+          if (i % 3 === 0) {
+            ctx.strokeStyle = `hsla(80, 70%, 65%, 0.6)`;
+            ctx.lineWidth = 1.5 + t * 3;
+            ctx.beginPath();
+            ctx.moveTo(c.trail[i - 1].x, c.trail[i - 1].y);
+            ctx.lineTo(c.trail[i].x, c.trail[i].y);
+            ctx.stroke();
+          }
+        }
+      }
+      // 頭部
+      ctx.fillStyle = '#2d5a2d';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4d8a4d';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 9, 0, Math.PI * 2);
+      ctx.fill();
+      // 目（縦長の蛇の瞳孔）
+      const ang = Math.atan2(c.vy, c.vx);
+      const eyeOffX = Math.cos(ang) * 4;
+      const eyeOffY = Math.sin(ang) * 4;
+      const perpX = -Math.sin(ang) * 4;
+      const perpY = Math.cos(ang) * 4;
+      ctx.fillStyle = '#ddee44';
+      ctx.beginPath(); ctx.arc(c.x + eyeOffX + perpX, c.y + eyeOffY + perpY, 2.8, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(c.x + eyeOffX - perpX, c.y + eyeOffY - perpY, 2.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.save();
+      ctx.translate(c.x + eyeOffX + perpX, c.y + eyeOffY + perpY);
+      ctx.rotate(ang);
+      ctx.beginPath(); ctx.ellipse(0, 0, 0.6, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.translate(c.x + eyeOffX - perpX, c.y + eyeOffY - perpY);
+      ctx.rotate(ang);
+      ctx.beginPath(); ctx.ellipse(0, 0, 0.6, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // 舌（チラチラ）— ランダムでチラ見せ
+      if (Math.sin((c.snakePhase || 0) * 0.5) > 0.7) {
+        const tongueLen = 12;
+        const tx = c.x + Math.cos(ang) * (12 + tongueLen);
+        const ty = c.y + Math.sin(ang) * (12 + tongueLen);
+        ctx.strokeStyle = '#ff3355';
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(c.x + Math.cos(ang) * 12, c.y + Math.sin(ang) * 12);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        // 二股
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx + Math.cos(ang + 0.5) * 4, ty + Math.sin(ang + 0.5) * 4);
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx + Math.cos(ang - 0.5) * 4, ty + Math.sin(ang - 0.5) * 4);
+        ctx.stroke();
+      }
+    } else {
+      // 図形で描画（iOSでも確実に描ける）
+      const angle = Math.atan2(c.vy, c.vx);
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      if (c.mode === 'fish' || c.mode === 'mouse') {
+        // facingXを優先（ちらつき防止）
+        const dir = c.facingX !== undefined ? c.facingX : (c.vx >= 0 ? 1 : -1);
+        if (dir < 0) ctx.scale(-1, 1);
+      } else {
+        ctx.rotate(angle + Math.PI / 2);
+      }
+      const s = c.size / 2;
+      if (c.mode === 'mouse') {
+        // しっぽ（体の前に先に描く＝下のレイヤー）
+        // tailWagがあれば左右に振る
+        const wag = c.tailWag || 0;
+        ctx.strokeStyle = '#d0d0d0';
+        ctx.lineWidth = s * 0.18;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.9, s * 0.1);
+        // 中継点と先端を振る
+        ctx.quadraticCurveTo(
+          -s * 1.6, -s * 0.4 + wag * s * 0.8,
+          -s * 2.0, s * 0.4 + wag * s * 1.5
+        );
+        ctx.stroke();
+        // 体（楕円・グレー）— しっぽ起点を覆い隠して1本に見せる
+        ctx.fillStyle = '#d0d0d0';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s * 1.1, s * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 顔（前方の小さな丸）
+        ctx.beginPath();
+        ctx.ellipse(s * 0.85, s * 0.05, s * 0.55, s * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 耳（顔の上）
+        ctx.fillStyle = '#ffb0b0';
+        ctx.beginPath(); ctx.arc(s * 0.55, -s * 0.4, s * 0.3, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(s * 1.05, -s * 0.35, s * 0.28, 0, Math.PI * 2); ctx.fill();
+        // 目
+        ctx.fillStyle = '#000';
+        ctx.beginPath(); ctx.arc(s * 1.0, 0, s * 0.1, 0, Math.PI * 2); ctx.fill();
+        // 鼻
+        ctx.fillStyle = '#ff6688';
+        ctx.beginPath(); ctx.arc(s * 1.35, s * 0.15, s * 0.08, 0, Math.PI * 2); ctx.fill();
+        // 黄色いヘルメット
+        // つば（前方に張り出す）
+        ctx.fillStyle = '#e6a500';
+        ctx.beginPath();
+        ctx.ellipse(s * 0.95, -s * 0.55, s * 0.85, s * 0.12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 本体（半球）
+        ctx.fillStyle = '#ffd700';
+        ctx.beginPath();
+        ctx.arc(s * 0.85, -s * 0.6, s * 0.55, Math.PI, Math.PI * 2);
+        ctx.fill();
+        // ハイライト
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.beginPath();
+        ctx.ellipse(s * 0.7, -s * 0.85, s * 0.18, s * 0.08, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+        // 中央のリブ（縦線）
+        ctx.strokeStyle = '#c89000';
+        ctx.lineWidth = s * 0.05;
+        ctx.beginPath();
+        ctx.moveTo(s * 0.85, -s * 0.6);
+        ctx.lineTo(s * 0.85, -s * 1.13);
+        ctx.stroke();
+      } else if (c.mode === 'bug') {
+        // 体（黒い楕円）
+        ctx.fillStyle = '#2a2a1a';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s * 0.7, s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 黄色いライン
+        ctx.fillStyle = '#ffcc00';
+        ctx.fillRect(-s * 0.6, -s * 0.2, s * 1.2, s * 0.15);
+        // 脚（6本）
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2;
+        for (let i = -1; i <= 1; i++) {
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.5, i * s * 0.4);
+          ctx.lineTo(-s * 1.1, i * s * 0.5 - s * 0.2);
+          ctx.moveTo(s * 0.5, i * s * 0.4);
+          ctx.lineTo(s * 1.1, i * s * 0.5 - s * 0.2);
+          ctx.stroke();
+        }
+      } else if (c.mode === 'fish') {
+        // 尾びれ（先に描いて体で根元を隠す）
+        ctx.fillStyle = '#08a';
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.8, 0);
+        ctx.lineTo(-s * 1.9, -s * 0.6);
+        ctx.lineTo(-s * 1.9, s * 0.6);
+        ctx.closePath();
+        ctx.fill();
+        // 体（青い楕円）
+        const grad = ctx.createLinearGradient(0, -s, 0, s);
+        grad.addColorStop(0, '#5cf');
+        grad.addColorStop(1, '#08a');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s * 1.3, s * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 目
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(s * 0.6, -s * 0.1, s * 0.18, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#000';
+        ctx.beginPath(); ctx.arc(s * 0.65, -s * 0.1, s * 0.09, 0, Math.PI * 2); ctx.fill();
+      } else if (c.mode === 'bird') {
+        // 体（黄色い丸）
+        ctx.fillStyle = '#ffdd33';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s * 0.9, s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 翼
+        ctx.fillStyle = '#ffa800';
+        ctx.beginPath();
+        ctx.ellipse(-s * 0.5, 0, s * 0.6, s * 0.4, Math.PI / 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(s * 0.5, 0, s * 0.6, s * 0.4, -Math.PI / 4, 0, Math.PI * 2);
+        ctx.fill();
+        // くちばし
+        ctx.fillStyle = '#ff6600';
+        ctx.beginPath();
+        ctx.moveTo(0, -s);
+        ctx.lineTo(-s * 0.2, -s * 1.3);
+        ctx.lineTo(s * 0.2, -s * 1.3);
+        ctx.closePath();
+        ctx.fill();
+        // 目
+        ctx.fillStyle = '#000';
+        ctx.beginPath(); ctx.arc(-s * 0.25, -s * 0.5, s * 0.1, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(s * 0.25, -s * 0.5, s * 0.1, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawBackground() {
+    let g;
+    if (mode === 'fish') {
+      g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#0066cc'); g.addColorStop(1, '#001a4a');
+    } else if (mode === 'bird') {
+      g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#5cb8ff'); g.addColorStop(1, '#0a3a7a');
+    } else if (mode === 'bug') {
+      g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#2a5a0a'); g.addColorStop(1, '#0a1a00');
+    } else if (mode === 'mole') {
+      // 土色（焦げ茶のグラデ）
+      g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#7a4a20'); g.addColorStop(1, '#3a2010');
+    } else {
+      // ねずみ/レーザー/ひも：黒背景でキャラを目立たせる
+      g = '#000';
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // 捕獲エフェクト
+  function spawnParticles(x, y, color) {
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 100 + Math.random() * 200;
+      particles.push({
+        x, y,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s,
+        life: 0.6,
+        max: 0.6,
+        color,
+        size: 3 + Math.random() * 4,
+      });
+    }
+  }
+
+  function updateParticles(dt) {
+    for (const p of particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 400 * dt;
+      p.life -= dt;
+    }
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      const a = p.life / p.max;
+      ctx.fillStyle = p.color.replace('ALPHA', a.toFixed(2));
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // ============ ループ ============
+  function loop(t) {
+    const now = t / 1000;
+    const dt = Math.min(0.05, lastT ? now - lastT : 0.016);
+    lastT = now;
+
+    drawBackground();
+    if (mode === 'mole') {
+      updateMoles(dt);
+      drawMoles();
+    } else {
+      for (const c of critters) {
+        if (c.alive) {
+          updateCritter(c, dt);
+          if (!c.hidden) drawCritter(c);
+        }
+      }
+    }
+    updateParticles(dt);
+    drawParticles();
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // ============ タップで捕獲 ============
+  function handleTap(x, y) {
+    ensureAudio();
+    if (mode === 'mole') {
+      if (!tapMole(x, y)) {
+        spawnParticles(x, y, 'rgba(255,255,255,ALPHA)');
+      }
+      return;
+    }
+    let caught = false;
+    for (const c of critters) {
+      if (!c.alive) continue;
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < c.size + 10) {
+        c.alive = false;
+        score++;
+        scEl.textContent = score;
+        catchSound();
+        if (c.mode === 'mouse') squeak();
+        else if (c.mode === 'fish') splash();
+        else if (c.mode === 'bird') chirp();
+        const color = c.mode === 'laser' ? 'rgba(255,80,80,ALPHA)'
+                    : c.mode === 'fish' ? 'rgba(120,200,255,ALPHA)'
+                    : c.mode === 'bird' ? 'rgba(255,255,200,ALPHA)'
+                    : c.mode === 'bug' ? 'rgba(180,255,120,ALPHA)'
+                    : c.mode === 'string' ? 'rgba(255,150,220,ALPHA)'
+                    : 'rgba(255,200,150,ALPHA)';
+        spawnParticles(c.x, c.y, color);
+        caught = true;
+        // 少し待って新しい個体を生成
+        setTimeout(() => {
+          const idx = critters.indexOf(c);
+          if (idx >= 0) critters[idx] = spawnCritter();
+        }, 400 + Math.random() * 600);
+        break;
+      }
+    }
+    if (!caught) {
+      // 外したときの軽いエフェクト
+      spawnParticles(x, y, 'rgba(255,255,255,ALPHA)');
+    }
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const rect = cv.getBoundingClientRect();
+    handleTap(e.clientX - rect.left, e.clientY - rect.top);
+  });
+
+  // ============ メニュー ============
+  const menuEl = document.getElementById('menu');
+  const fsEl = document.getElementById('fs');
+  let hideTimer = null;
+  const unlockEl = document.getElementById('unlock');
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      menuEl.classList.add('hidden');
+      fsEl.classList.add('hidden');
+      unlockEl.classList.add('active'); // メニュー非表示中だけunlockを有効に
+    }, 3000);
+  }
+  function showMenu() {
+    menuEl.classList.remove('hidden');
+    fsEl.classList.remove('hidden');
+    unlockEl.classList.remove('active');
+    scheduleHide();
+  }
+  scheduleHide();
+
+  document.querySelectorAll('.btn').forEach(b => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.querySelectorAll('.btn').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      mode = b.dataset.mode;
+      resetCritters();
+      ensureAudio();
+      scheduleHide();
+    });
+  });
+
+  // 左上ゾーン：シングルタップでメニュー表示（メニュー非表示中のみ有効）
+  unlockEl.addEventListener('click', showMenu);
+
+  // フルスクリーン
+  fsEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const el = document.documentElement;
+    if (!document.fullscreenElement) {
+      (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+    } else {
+      (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+    }
+    scheduleHide();
+  });
+
+  resetCritters();
+
+  // ============ スタート画面 ============
+  const startEl = document.getElementById('start');
+  document.getElementById('startBtn').addEventListener('click', () => {
+    ensureAudio();
+    // 確認音
+    catchSound();
+    startEl.classList.add('gone');
+    requestWakeLock();
+  });
+
+  // ============ Wake Lock (画面を消さない) ============
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) { /* noop */ }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
+  // ユーザー操作後に取得
+  document.addEventListener('pointerdown', requestWakeLock, { once: true });
+})();
+
+// Service Worker 登録（オフライン対応）
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+</script>
+</body>
+</html>

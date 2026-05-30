@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#000"/>
+  <!-- ねこの顔 -->
+  <circle cx="256" cy="280" r="160" fill="#888"/>
+  <!-- 耳 -->
+  <polygon points="130,180 170,80 220,180" fill="#888"/>
+  <polygon points="382,180 342,80 292,180" fill="#888"/>
+  <polygon points="150,170 175,110 200,170" fill="#ffb0b0"/>
+  <polygon points="362,170 337,110 312,170" fill="#ffb0b0"/>
+  <!-- 目 -->
+  <ellipse cx="200" cy="260" rx="22" ry="32" fill="#ffd700"/>
+  <ellipse cx="312" cy="260" rx="22" ry="32" fill="#ffd700"/>
+  <ellipse cx="200" cy="260" rx="6" ry="28" fill="#000"/>
+  <ellipse cx="312" cy="260" rx="6" ry="28" fill="#000"/>
+  <!-- 鼻 -->
+  <polygon points="240,320 272,320 256,340" fill="#ff6688"/>
+  <!-- 口 -->
+  <path d="M 256 340 Q 232 360 220 350 M 256 340 Q 280 360 292 350" stroke="#333" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <!-- ヒゲ -->
+  <line x1="180" y1="320" x2="120" y2="310" stroke="#fff" stroke-width="3"/>
+  <line x1="180" y1="332" x2="120" y2="335" stroke="#fff" stroke-width="3"/>
+  <line x1="332" y1="320" x2="392" y2="310" stroke="#fff" stroke-width="3"/>
+  <line x1="332" y1="332" x2="392" y2="335" stroke="#fff" stroke-width="3"/>
+</svg>
